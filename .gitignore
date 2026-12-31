@@ -1,0 +1,8 @@
+KyotoMath-*.json
+*.pdf
+.env
+.env.*
+.openai/
+node_modules/
+.DS_Store
+Thumbs.db
