@@ -56,6 +56,7 @@ input:focus-visible{outline:3px solid #247d6026;outline-offset:1px;border-color:
 .enter:disabled{opacity:.8;cursor:progress}
 .message{font-size:.88rem;line-height:1.45;margin-top:10px;min-height:1.45em;color:#35564e}
 .message.error{color:#a03421;font-weight:600}
+#retry{cursor:pointer;border:1px solid var(--jade);color:var(--jade);background:#fffefb;border-radius:10px;padding:9px 16px;margin-top:10px;min-height:44px}
 @media(min-width:761px) and (max-width:1050px){
  .content{width:43%;padding-left:4%}h1{font-size:clamp(1.8rem,3.65vw,2.45rem)}
  .cover:before{background:linear-gradient(90deg,var(--paper) 26%,#f8f5e9f5 42%,transparent 64%),linear-gradient(to top,transparent 27vw,var(--paper) 39vw)}

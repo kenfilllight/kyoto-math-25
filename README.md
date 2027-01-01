@@ -19,6 +19,6 @@ GitHub Pages 公開提供登入頁與加密教材檔。解鎖在瀏覽器內完�
 
 ## 檔案
 
-GitHub Pages 從 main 分支根目錄發布。入口使用 index.html、entry.css、entry.js 和 kyoto.svg。新版教材封裝於 room.kym。請勿提交原始教材、登入資料、個人備份或未加密的新版題庫。
+GitHub Pages 從 main 分支根目錄發布。登入頁已內嵌加密教材，載入完成後會先檢查檔案是否完整。按下登入時，瀏覽器直接解鎖頁內資料。room.kym 仍供舊版入口使用。更新教材時須同步更新首頁中的加密資料。請勿提交原始教材、登入資料、個人備份或未加密的新版題庫。
 
 數學排版使用 [KaTeX](katex-LICENSE.txt)，圖示使用 [Lucide](lucide-static-LICENSE.txt)。本專案為個人自學用途，非京都大學官方網站。

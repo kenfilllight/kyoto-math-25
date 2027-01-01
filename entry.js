@@ -8,6 +8,15 @@
   const progressName = 'kyomath-private-progress-v2'
   const progressContext = utf8.encode(progressName)
   const legacyName = 'kyomath-25-v1'
+  const retry = find('#retry') || document.createElement('button')
+  if (!retry.isConnected) {
+    // Older cached HTML may be paired with a newer login script.
+    retry.type='button'
+    retry.textContent='重新載入教材'
+    retry.hidden=true
+    status.after(retry)
+  }
+  let course
   let opened = false
   function message(text, error=false) {
     status.classList.toggle('error',error)
@@ -25,6 +34,16 @@
   }
   const subtle = crypto.subtle
   const from64 = value => Uint8Array.from(atob(value), c => c.charCodeAt(0))
+  // Keep the encrypted bytes in memory so a blocked binary download cannot break sign-in.
+  async function prepareCourse() {
+    const data = find('#course')
+    const bytes = from64(data.textContent.trim())
+    const digest = new Uint8Array(await subtle.digest('SHA-256',bytes))
+    if (bytes.length < 48 || decode.decode(bytes.subarray(0,4)) !== 'KYM2' ||
+        to64(digest) !== data.dataset.sha256) throw Error('Invalid course data')
+    data.remove()
+    return bytes
+  }
   function to64(buffer) {
     const bytes = new Uint8Array(buffer)
     let text = ''
@@ -144,14 +163,9 @@
     pass.value=''
     visible(false)
     message('正在解鎖教材…')
-    let reason='教材下載失敗，請檢查網路並重新整理。'
+    let reason='帳號或密碼不符，請確認密碼包含所有連字號。'
     try {
-      const res=await fetch('room.kym?v=4',{credentials:'omit',redirect:'error',cache:'no-cache'})
-      if(!res.ok) throw Error()
-      const bytes=new Uint8Array(await res.arrayBuffer())
-      if(bytes.length<48 || decode.decode(bytes.slice(0,4))!=='KYM2') throw Error()
-      reason='帳號或密碼不符，或教材檔案已損毀。'
-      const room=await openPacket(bytes,credentials)
+      const room=await openPacket(course,credentials)
       reason='無法讀取此瀏覽器的加密進度。資料已保留，請嘗試其他瀏覽器。'
       const progress=await localProgress(room.storageKey)
       reason='研習室載入失敗，請重新整理後再試。'
@@ -172,5 +186,17 @@
       enter.disabled=false
     }
   })
-  enter.disabled=false
+  retry.onclick=()=>location.replace(location.pathname+'?refresh='+Date.now())
+  if(!find('#course') && !location.search.includes('refresh=')){
+    retry.onclick()
+    return
+  }
+  prepareCourse().then(bytes=>{
+    course=bytes
+    message('')
+    enter.disabled=false
+  }).catch(()=>{
+    message('此頁的教材資料不完整。請重新載入，已存進度會保留。',true)
+    retry.hidden=false
+  })
 })()
