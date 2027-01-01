@@ -69,25 +69,56 @@
       record = localStorage.getItem(progressName)
       if(!record) legacy = localStorage.getItem(legacyName)
     } catch { blocked = true }
+    async function unpack(serialized, context=progressContext) {
+      const {iv,body}=JSON.parse(serialized)
+      return decode.decode(await subtle.decrypt({
+        name:'AES-GCM',iv:from64(iv),additionalData:context
+      },key,from64(body)))
+    }
+    const credentialContext=utf8.encode('kyomath-github-access-v1')
     let initial = null
     if (record) {
-      const {iv,body} = JSON.parse(record)
-      initial = decode.decode(await subtle.decrypt({
-        name:'AES-GCM',iv:from64(iv),additionalData:progressContext
-      }, key, from64(body)))
+      initial=await unpack(record)
       if (JSON.parse(initial)?.version !== 1) throw Error('Unsupported record')
     } else if (legacy) {
       try { if(JSON.parse(legacy)?.version===1) initial=legacy } catch {}
     }
-    let pending=Promise.resolve(), dirty=false, revision=0
+    let pending=Promise.resolve(), dirty=false, revision=0, cloud=null
+    const diskMatches=()=>!blocked && localStorage.getItem(progressName)===(record||null)
+    if (!blocked && typeof window.kyotoProgressBackup==='function') {
+      cloud=window.kyotoProgressBackup({
+        async seal(value){
+          const iv=crypto.getRandomValues(new Uint8Array(12))
+          const body=await subtle.encrypt({name:'AES-GCM',iv,additionalData:credentialContext},key,utf8.encode(value))
+          return JSON.stringify({iv:to64(iv),body:to64(body)})
+        },
+        unseal:value=>unpack(value,credentialContext),
+        unpack:serialized=>unpack(serialized),
+        async snapshot(){
+          await pending
+          if(!diskMatches())throw Error('differentTab')
+          return record||null
+        },
+        replace(expected,next) {
+          if(dirty || !diskMatches() || expected!==(record||null))throw Error('stale')
+          if(record)localStorage.setItem(progressName+'.before-restore',record)
+          localStorage.setItem(progressName,next)
+          record=next
+        }
+      })
+    }
     function store(value) {
       const serial=++revision, iv=crypto.getRandomValues(new Uint8Array(12))
       dirty=true
       pending=subtle.encrypt({name:'AES-GCM',iv,additionalData:progressContext},key,utf8.encode(value))
         .then(body => {
           if(serial!==revision) return
-          localStorage.setItem(progressName,JSON.stringify({iv:to64(iv),body:to64(body)}))
+          if(!diskMatches())throw Error('differentTab')
+          const next=JSON.stringify({iv:to64(iv),body:to64(body)})
+          localStorage.setItem(progressName,next)
+          record=next
           dirty=false
+          cloud?.changed()
         })
       return pending
     }
@@ -95,16 +126,18 @@
       try { await pending } catch {
         if(!confirm('最新進度未能寫入。取消後可從設定匯出備份，仍要登出嗎？')) return
       }
+      if(cloud)await cloud.flush()
       dirty=false
       document.documentElement.style.visibility='hidden'
       location.reload()
     }
-    function ready() {
+    function ready(hooks) {
       find('#lockRoom').addEventListener('click',lock)
       if(legacy && initial) {
         store(initial).then(()=>notify('已帶入舊版進度，原始紀錄仍留在此瀏覽器。'),
           ()=>notify('進度無法寫入，請匯出備份。'))
       }
+      if(hooks && cloud)cloud.start(hooks)
     }
     function notify(text) {
       const toast=find('#toast')
@@ -115,7 +148,7 @@
     window.addEventListener('beforeunload', e=>{
       if(dirty) {e.preventDefault(); e.returnValue=''}
     })
-    return {store, ready, read(){
+    return {store, ready, cloud, read(){
       if(blocked) throw Error('Storage unavailable')
       const first=initial
       initial=legacy ? first : null
