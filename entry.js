@@ -146,7 +146,7 @@
     message('正在解鎖教材…')
     let reason='教材下載失敗，請檢查網路並重新整理。'
     try {
-      const res=await fetch('room.kym?v=3',{credentials:'omit',redirect:'error',cache:'no-cache'})
+      const res=await fetch('room.kym?v=4',{credentials:'omit',redirect:'error',cache:'no-cache'})
       if(!res.ok) throw Error()
       const bytes=new Uint8Array(await res.arrayBuffer())
       if(bytes.length<48 || decode.decode(bytes.slice(0,4))!=='KYM2') throw Error()
