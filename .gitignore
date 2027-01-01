@@ -6,3 +6,13 @@ KyotoMath-*.json
 node_modules/
 .DS_Store
 Thumbs.db
+
+# Private sources and user data never belong on Pages.
+登入資料.txt
+*.salt
+*.key
+past.js
+lessons.js
+variants.js
+study.js
+build.cjs

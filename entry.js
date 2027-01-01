@@ -1,28 +1,176 @@
-// Keep old progress on this origin. Transfer only via a local file the learner requests.
+// All credentials stay in this browser. The signed-in page is never sent to storage.
 (() => {
-  const backup = document.getElementById('backup')
-  const tip = document.getElementById('tip')
-  const key = 'kyomath-25-v1'
-  try {
-    if (!localStorage.getItem(key)) return
-  } catch {
-    tip.textContent = '此瀏覽器限制儲存。要取回舊進度，請使用原來的瀏覽器並允許本機儲存。'
+  'use strict'
+  const find = s => document.querySelector(s)
+  const form = find('#signIn'), account = find('#account'), pass = find('#pass')
+  const reveal = find('#reveal'), enter = find('.enter'), status = find('.message')
+  const utf8 = new TextEncoder(), decode = new TextDecoder('utf-8', {fatal:true})
+  const progressName = 'kyomath-private-progress-v2'
+  const progressContext = utf8.encode(progressName)
+  const legacyName = 'kyomath-25-v1'
+  let opened = false
+  function message(text, error=false) {
+    status.classList.toggle('error',error)
+    status.textContent = text
+  }
+  function visible(show) {
+    pass.type = show ? 'text' : 'password'
+    reveal.setAttribute('aria-pressed',String(show))
+    reveal.setAttribute('aria-label',show ? '隱藏密碼' : '顯示密碼')
+  }
+  reveal.onclick = () => visible(pass.type === 'password')
+  if (!window.crypto?.subtle || !window.isSecureContext) {
+    message('請用新版瀏覽器，透過 HTTPS 開啟研習室。',true)
     return
   }
-  tip.textContent = '這台裝置有舊版進度。請先匯出，登入後從右上角設定匯入。匯入會取代新版目前的進度。'
-  backup.hidden = false
-  backup.addEventListener('click', () => {
+  const subtle = crypto.subtle
+  const from64 = value => Uint8Array.from(atob(value), c => c.charCodeAt(0))
+  function to64(buffer) {
+    const bytes = new Uint8Array(buffer)
+    let text = ''
+    for(let i=0; i<bytes.length; i+=16384) text+=String.fromCharCode(...bytes.subarray(i,i+16384))
+    return btoa(text)
+  }
+  async function openPacket(bytes, credentials) {
+    const base = await subtle.importKey('raw', credentials, 'PBKDF2', false, ['deriveKey'])
+    credentials.fill(0)
+    const key = await subtle.deriveKey({
+      name:'PBKDF2', salt:bytes.slice(4,20), iterations:600000, hash:'SHA-256'
+    }, base, {name:'AES-GCM',length:256}, false, ['decrypt'])
+    const payload = await subtle.decrypt({
+      name:'AES-GCM', iv:bytes.slice(20,32), additionalData:bytes.slice(0,32)
+    }, key, bytes.slice(32))
+    return JSON.parse(decode.decode(payload))
+  }
+  // The progress key is independent of the content encryption key and survives course updates.
+  async function localProgress(keyData) {
+    const key = await subtle.importKey('raw',from64(keyData),'AES-GCM',false,['encrypt','decrypt'])
+    let record, legacy, blocked = false
     try {
-      const data = localStorage.getItem(key)
-      if (!data || JSON.parse(data)?.version !== 1) throw Error()
-      const url = URL.createObjectURL(new Blob([data], {type:'application/json'}))
-      const a = document.createElement('a')
-      a.href = url
-      a.download = 'KyotoMath-v1-' + new Date().toISOString().slice(0,10) + '.json'
-      a.click()
-      setTimeout(() => URL.revokeObjectURL(url), 15000)
+      record = localStorage.getItem(progressName)
+      if(!record) legacy = localStorage.getItem(legacyName)
+    } catch { blocked = true }
+    let initial = null
+    if (record) {
+      const {iv,body} = JSON.parse(record)
+      initial = decode.decode(await subtle.decrypt({
+        name:'AES-GCM',iv:from64(iv),additionalData:progressContext
+      }, key, from64(body)))
+      if (JSON.parse(initial)?.version !== 1) throw Error('Unsupported record')
+    } else if (legacy) {
+      try { if(JSON.parse(legacy)?.version===1) initial=legacy } catch {}
+    }
+    let pending=Promise.resolve(), dirty=false, revision=0
+    function store(value) {
+      const serial=++revision, iv=crypto.getRandomValues(new Uint8Array(12))
+      dirty=true
+      pending=subtle.encrypt({name:'AES-GCM',iv,additionalData:progressContext},key,utf8.encode(value))
+        .then(body => {
+          if(serial!==revision) return
+          localStorage.setItem(progressName,JSON.stringify({iv:to64(iv),body:to64(body)}))
+          dirty=false
+        })
+      return pending
+    }
+    async function lock() {
+      try { await pending } catch {
+        if(!confirm('最新進度未能寫入。取消後可從設定匯出備份，仍要登出嗎？')) return
+      }
+      dirty=false
+      document.documentElement.style.visibility='hidden'
+      location.reload()
+    }
+    function ready() {
+      find('#lockRoom').addEventListener('click',lock)
+      if(legacy && initial) {
+        store(initial).then(()=>notify('已帶入舊版進度，原始紀錄仍留在此瀏覽器。'),
+          ()=>notify('進度無法寫入，請匯出備份。'))
+      }
+    }
+    function notify(text) {
+      const toast=find('#toast')
+      toast.textContent=text
+      toast.classList.add('show')
+      setTimeout(()=>toast.classList.remove('show'),4200)
+    }
+    window.addEventListener('beforeunload', e=>{
+      if(dirty) {e.preventDefault(); e.returnValue=''}
+    })
+    return {store, ready, read(){
+      if(blocked) throw Error('Storage unavailable')
+      const first=initial
+      initial=legacy ? first : null
+      return first
+    }}
+  }
+  function script(src) {
+    return new Promise((resolve,reject)=>{
+      const s=document.createElement('script')
+      s.src=src
+      s.onload=()=>{s.remove();resolve()}
+      s.onerror=()=>{s.remove();reject(Error('Script unavailable'))}
+      document.head.append(s)
+    })
+  }
+  async function show(room, progress) {
+    if (!window.katex) await script('katex.min.js')
+    const url=URL.createObjectURL(new Blob([room.js],{type:'text/javascript'}))
+    try {
+      opened=true
+      window.__kyotoRoom=progress
+      const style=document.createElement('style')
+      style.textContent=room.css
+      document.head.append(style)
+      find('#entryStyle').remove()
+      document.title='京大數學研習室 · 25 天讀書計畫'
+      document.body.className=''
+      document.body.innerHTML=room.body
+      window.scrollTo(0,0)
+      await script(url)
+      if(!document.querySelector('main')?.firstElementChild) throw Error('Invalid app')
+    } finally { URL.revokeObjectURL(url) }
+  }
+  window.addEventListener('pagehide',()=>{
+    pass.value=''
+    if(opened) document.documentElement.style.visibility='hidden'
+  })
+  window.addEventListener('pageshow',e=>{if(e.persisted && opened)location.reload()})
+  form.addEventListener('submit', async event=>{
+    event.preventDefault()
+    if(enter.disabled) return
+    if(!account.value.trim() || !pass.value.trim()) return message('請填寫帳號與密碼。',true)
+    enter.disabled=true
+    const credentials=utf8.encode(JSON.stringify([account.value.trim().toLowerCase(),pass.value.trim()]))
+    pass.value=''
+    visible(false)
+    message('正在解鎖教材…')
+    let reason='教材下載失敗，請檢查網路並重新整理。'
+    try {
+      const res=await fetch('room.kym?v=3',{credentials:'omit',redirect:'error',cache:'no-cache'})
+      if(!res.ok) throw Error()
+      const bytes=new Uint8Array(await res.arrayBuffer())
+      if(bytes.length<48 || decode.decode(bytes.slice(0,4))!=='KYM2') throw Error()
+      reason='帳號或密碼不符，或教材檔案已損毀。'
+      const room=await openPacket(bytes,credentials)
+      reason='無法讀取此瀏覽器的加密進度。資料已保留，請嘗試其他瀏覽器。'
+      const progress=await localProgress(room.storageKey)
+      reason='研習室載入失敗，請重新整理後再試。'
+      await show(room,progress)
     } catch {
-      tip.textContent = '未能讀取進度。請確認使用原本的瀏覽器，且允許本機儲存。'
+      if (opened) {
+        document.body.replaceChildren()
+        const retry=document.createElement('button')
+        retry.textContent='載入失敗，點此重新登入'
+        retry.onclick=()=>location.reload()
+        document.body.append(retry)
+      } else {
+        message(reason,true)
+        pass.focus()
+      }
+    } finally {
+      credentials.fill(0)
+      enter.disabled=false
     }
   })
+  enter.disabled=false
 })()
