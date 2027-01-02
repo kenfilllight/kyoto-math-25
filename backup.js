@@ -11,7 +11,11 @@ window.kyotoProgressBackup = function(api){
     off:'尚未連接 GitHub', busy:'正在同步…', ready:'已開啟自動備份', saved:'已備份至 GitHub',
     restored:'已從 GitHub 還原', pending:'有變更待備份', conflict:'兩台裝置的進度不同',
     offline:'網路未連線，進度已留在本機', retry:'暫時連不上 GitHub，稍後自動重試',
-    denied:'授權無效或已到期，請重新連接', scope:'無法寫入，請檢查私人庫與 Contents 讀寫權限',
+    denied:'授權無效或已到期，請重新連接',
+    account:'這組權杖的帳號不符，請用 kenfilllight 建立權杖',
+    access:'權杖無法查看私人備份庫，請確認只勾選 kyoto-math-progress',
+    read:'已找到私人備份庫，但無法讀取內容，請檢查 Contents 權限',
+    write:'可以讀取備份庫，但 GitHub 拒絕寫入，請檢查 Contents 讀寫權限',
     wrongRepo:'備份庫未通過私人權限檢查，已停止同步',
     damaged:'無法驗證雲端備份，已保留兩邊的資料', missing:'找不到原有的備份，已暫停上傳',
     failed:'未能儲存，請檢查瀏覽器空間或匯出備份', differentTab:'另一分頁已變更進度，請重新載入',
@@ -21,7 +25,7 @@ window.kyotoProgressBackup = function(api){
   let operation=0, controller, lastSync=0, started=false, unsent=false, tries=0, pendingAuth=false
   const date=t=>new Date(t).toLocaleString('zh-TW',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})
   const status=()=>states[state]+(lastSync&&['saved','restored'].includes(state)?' · '+date(lastSync):'')
-  const blocked=()=>['wrongRepo','denied','scope','damaged','missing','differentTab','failed'].includes(state)
+  const blocked=()=>['wrongRepo','denied','account','access','read','write','damaged','missing','differentTab','failed'].includes(state)
   function set(next) {
     state=next
     document.querySelectorAll('[data-cloud-state]').forEach(el=>{el.textContent=status();el.classList.toggle('cloudWarn',blocked()||!!conflict)})
@@ -32,18 +36,20 @@ window.kyotoProgressBackup = function(api){
     const linked=!!token, disabled=state==='busy'?' disabled':''
     const btn=(action,label,cls='outline small')=>'<button data-remote="'+action+'" class="'+cls+'" type="button"'+disabled+'>'+label+'</button>'
     const setup='<div class="backupSetup"><ol><li>用 <b>kenfilllight</b> 開啟 <a href="'+newToken+'" target="_blank" rel="noopener noreferrer">GitHub 細部權杖設定 ↗</a>。</li>'+
-      '<li>在 Repository access 選 <b>Only select repositories</b>，只勾選 <b>kyoto-math-progress</b>。</li>'+
+      '<li>在 Repository access 選 <b>Only select repositories</b>，只勾選私人庫 <b>kyoto-math-progress</b>。請勿授權公開網站 kyoto-math-25。</li>'+
       '<li>確認 Contents 為 <b>Read and write</b>，保留預設的 Metadata 讀取權限，建立後貼到下方。</li></ol>'+
       '<label for="backupSecret">這台裝置的專用權杖</label><input type="password" id="backupSecret" autocapitalize="none" spellcheck="false" autocomplete="off" maxlength="255" placeholder="github_pat_…">'+
       '<small>只傳給 GitHub API，加密保存在此瀏覽器。請勿貼入聊天或使用帳號密碼。</small>'+
       '<div class="actions">'+btn('connect','連接並同步','btn small')+'</div></div>'
-    const text=linked?'變更後自動備份，登入時會核對最新進度。請等到顯示「已備份」再換裝置。':'每台裝置首次連接一次，就能在登入時還原學習進度。'
+    const fix=['access','read','write'].includes(state)
+    const text=fix?'<a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener noreferrer">管理現有權杖 ↗</a>。選擇這台裝置的權杖，點 Edit。只授權 <b>kenfilllight/kyoto-math-progress</b>，移除公開網站 <b>kyoto-math-25</b>，將 Contents 設為 Read and write。儲存後回到此頁按「立即同步」。':
+      linked?'變更後自動備份，登入時會核對最新進度。請等到顯示「已備份」再換裝置。':'每台裝置首次連接一次，就能在登入時還原學習進度。'
     return '<div class="backupHead"><b>GitHub 私人備份</b><small data-cloud-state class="'+(blocked()||conflict?'cloudWarn':'')+'" role="status">'+status()+'</small></div>'+
       (pendingAuth?'<small>尚未驗證權杖，連線成功後才會保存在此裝置。</small>':'')+
       '<p>'+text+'</p>'+
       (conflict?'<div class="cloudConflict"><b>兩份進度都已保留</b><p>本機 '+conflict.local+'<br>雲端 '+conflict.remote+'</p><p>請先匯出要保留的進度，再選擇使用哪一份。兩份不會合併。</p><div class="actions">'+btn('pull','使用雲端進度')+btn('push','使用本機進度')+'</div></div>':'')+
       (linked?'<div class="actions">'+btn('sync','立即同步','btn small')+btn('unlink','中斷連線')+'</div>':'')+
-      (!linked?setup:'<details class="backupReplace"'+(['scope','denied'].includes(state)?' open':'')+'><summary>更新專用權杖</summary>'+setup+'</details>')+
+      (!linked?setup:'<details class="backupReplace"'+(['account','denied'].includes(state)?' open':'')+'><summary>更新專用權杖</summary>'+setup+'</details>')+
       '<a class="backupRepo" target="_blank" rel="noopener noreferrer" href="https://github.com/'+repo+'">查看私人備份庫 ↗</a>'
   }
   function stop(code){throw new Error(code)}
@@ -52,7 +58,7 @@ window.kyotoProgressBackup = function(api){
     controller=ctl
     const expire=setTimeout(()=>ctl.abort(),13000)
     try{
-      const response=await fetch(endpoint+path,{
+      const response=await fetch(options.identity?'https://api.github.com/user':endpoint+path,{
         method:options.body?'PUT':'GET',body:options.body?JSON.stringify(options.body):undefined,
         headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json',...(options.body?{'Content-Type':'application/json'}:{})},
         credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',cache:'no-store',signal:ctl.signal
@@ -61,14 +67,21 @@ window.kyotoProgressBackup = function(api){
       if(code===404&&options.allowMissing)return null
       if(code===401)stop('denied')
       if(code===429||code===403&&response.headers.get('x-ratelimit-remaining')==='0')stop('wait')
-      if(code===403||code===404)stop('scope')
+      if(code===403||code===404)stop(options.body?'write':path?'read':'access')
       if(code===409||code===422)stop('changed')
       if(!response.ok)stop('retry')
       return await response.json()
     }finally{clearTimeout(expire);controller=null}
   }
   async function checkPrivate(){
-    const info=await request()
+    let info
+    try{info=await request()}catch(err){
+      if(err.message!=='access')throw err
+      // Only check the account on a repository access failure. Never persist profile data.
+      const me=await request('',{identity:true})
+      if(me.login&&me.login.toLowerCase()!==repo.split('/')[0])stop('account')
+      throw err
+    }
     if(info.id!==repoID||info.full_name!==repo||info.private!==true||info.visibility!=='private'||info.archived)stop('wrongRepo')
   }
   function marker(){
